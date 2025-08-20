@@ -11,16 +11,19 @@ const importFixes: Record<string, string> = {
     "motion/react": "framer-motion",
 };
 
+// Create an output channel for logs
+const outputChannel = vscode.window.createOutputChannel("Figma Make → React/Next Fix");
+
 function ensureJSXImportAndFix(filePath: string): void {
     let content = fs.readFileSync(filePath, "utf8");
 
     const hasUseClient = /["']use client["'];?/.test(content);
     content = content.replace(/["']use client["'];?\s*/g, "");
 
-    content = content.replace(importVersionRegex, (match, pkgName: string) => {
+    content = content.replace(importVersionRegex, (_match, pkgName: string) => {
         const cleaned = pkgName.replace(/(@[\d]+\.[\d]+\.[\d]+.*$)/, "");
         if (cleaned !== pkgName) {
-            console.log(`Fixed versioned import in ${filePath}: ${pkgName} → ${cleaned}`);
+            outputChannel.appendLine(`Fixed versioned import in ${filePath}: ${pkgName} → ${cleaned}`);
         }
         return `from "${cleaned}"`;
     });
@@ -28,7 +31,10 @@ function ensureJSXImportAndFix(filePath: string): void {
     for (const wrong in importFixes) {
         const correct = importFixes[wrong];
         const regex = new RegExp(`from\\s*['"]${wrong}['"]`, "g");
-        content = content.replace(regex, `from "${correct}"`);
+        if (regex.test(content)) {
+            outputChannel.appendLine(`Fixed known import in ${filePath}: ${wrong} → ${correct}`);
+            content = content.replace(regex, `from "${correct}"`);
+        }
     }
 
     const importRegex = /import[\s\S]*?from\s*['"][^'"]+['"];?/g;
@@ -37,7 +43,7 @@ function ensureJSXImportAndFix(filePath: string): void {
     let hasJSXImport = false;
 
     for (let imp of imports) {
-        if (/import\s+(type\s+)?\{\s*\}\s+from/.test(imp)) {continue;}
+        if (/import\s+(type\s+)?\{\s*\}\s+from/.test(imp)) continue;
 
         if (imp.includes("JSX")) {
             hasJSXImport = true;
@@ -59,10 +65,10 @@ function ensureJSXImportAndFix(filePath: string): void {
     content = prefix + [...newImports, content].join("\n") + "\n";
 
     fs.writeFileSync(filePath, content, "utf8");
-    vscode.window.showInformationMessage(`✅ Fixed imports in: ${filePath}`);
+    outputChannel.appendLine(`✅ Processed file: ${filePath}`);
 }
 
-async function runFix(): Promise<void> {
+export async function runFix(): Promise<void> {
     const workspaceFolders = vscode.workspace.workspaceFolders;
     if (!workspaceFolders) {
         vscode.window.showErrorMessage("No workspace folder open.");
@@ -71,27 +77,31 @@ async function runFix(): Promise<void> {
 
     const rootPath = workspaceFolders[0].uri.fsPath;
 
+    vscode.window.showInformationMessage("🚀 Figma Make → React/Next Fix started...");
+    outputChannel.show(true); // bring the output channel to front
+
     try {
         const files = await glob(FILES_GLOB, {
             cwd: rootPath,
             ignore: ["node_modules/**", "dist/**", "build/**"],
-            absolute: true, // returns full paths
+            absolute: true,
         });
 
         files.forEach(file => ensureJSXImportAndFix(file));
-        vscode.window.showInformationMessage("✅ All files processed!");
+
+        vscode.window.showInformationMessage("✅ Figma Make → React/Next Fix completed!");
+        outputChannel.appendLine("✅ All files processed successfully.");
     } catch (err) {
         vscode.window.showErrorMessage("❌ Error fixing imports");
-        console.error(err);
+        outputChannel.appendLine(`❌ Error: ${err}`);
     }
 }
 
-
-// This method is called when your extension is activated
+// Activate extension
 export function activate(context: vscode.ExtensionContext): void {
     const disposable = vscode.commands.registerCommand("fix-imports.fixAll", runFix);
     context.subscriptions.push(disposable);
 }
 
-// This method is called when your extension is deactivated
+// Deactivate extension
 export function deactivate(): void {}
